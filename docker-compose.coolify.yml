@@ -1,9 +1,17 @@
+# Coolify Custom Build Command: docker compose --project-name <application uuid> build
+# (no `--pull`, so cached base images are reused and Postgres is not re-pulled).
+# Mirrors for a host that cannot reach Docker Hub or npm, e.g.
+#   NODE_IMAGE=docker-mirror.liara.ir/library/node:24.22.3-bookworm-slim
+#   BACKUP_BASE_IMAGE=docker-mirror.liara.ir/library/postgres:17-alpine
+# POSTGRES_IMAGE changes the database container's image: leave it unset unless
+# the database itself should move to another image.
 services:
   app:
     build:
       context: .
       dockerfile: Dockerfile
       args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24.22.3-bookworm-slim}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
     restart: unless-stopped
     expose:
@@ -26,7 +34,7 @@ services:
     stop_grace_period: 30s
 
   postgres:
-    image: postgres:17-alpine
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_DB: vahedban
@@ -46,6 +54,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.backup
+      args:
+        BACKUP_BASE_IMAGE: ${BACKUP_BASE_IMAGE:-postgres:17-alpine}
     restart: unless-stopped
     environment:
       PGHOST: postgres

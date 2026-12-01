@@ -1,3 +1,6 @@
-FROM postgres:17-alpine
+# Only the PostgreSQL client tools of this image are used (pg_dump), so it can
+# come from a mirror without touching the database container's image.
+ARG BACKUP_BASE_IMAGE=postgres:17-alpine
+FROM ${BACKUP_BASE_IMAGE}
 COPY --chmod=755 scripts/production/backup.sh /usr/local/bin/vahedban-backup
 ENTRYPOINT ["/usr/local/bin/vahedban-backup"]

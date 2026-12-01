@@ -1,4 +1,8 @@
-FROM node:24-bookworm-slim AS dependencies
+# The base image is a build arg, so a host that cannot reach Docker Hub can use
+# a mirror (see docker-compose.coolify.yml).
+ARG NODE_IMAGE=node:24.22.3-bookworm-slim
+
+FROM ${NODE_IMAGE} AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
 ARG NPM_REGISTRY=https://registry.npmjs.org
@@ -11,7 +15,7 @@ COPY . .
 # Static compilation does not connect to the runtime database.
 RUN DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build npm run build
 
-FROM node:24-bookworm-slim AS runner
+FROM ${NODE_IMAGE} AS runner
 WORKDIR /app
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
