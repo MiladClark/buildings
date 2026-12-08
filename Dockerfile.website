@@ -1,0 +1,42 @@
+# Monorepo Dockerfile for @vahedban/website (Commercial Landing + SuperAdmin, Port 3301)
+ARG NODE_IMAGE=node:24.22.3-bookworm-slim
+
+FROM ${NODE_IMAGE} AS dependencies
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@12.5.1 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
+COPY apps/app/package.json apps/app/package.json
+COPY apps/website/package.json apps/website/package.json
+COPY packages/db/package.json packages/db/package.json
+COPY packages/auth/package.json packages/auth/package.json
+COPY packages/payments/package.json packages/payments/package.json
+COPY packages/ui/package.json packages/ui/package.json
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm config set registry "$NPM_REGISTRY" && \
+    pnpm install --frozen-lockfile
+
+FROM dependencies AS builder
+ENV NEXT_TELEMETRY_DISABLED=1
+ARG NEXT_PUBLIC_APP_URL=https://app.vahedban.ir
+ENV NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL}
+COPY . .
+RUN DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build \
+    BETTER_AUTH_SECRET=build-placeholder-secret-32-chars-minimum \
+    pnpm --filter @vahedban/website build
+
+FROM ${NODE_IMAGE} AS runner
+WORKDIR /app
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    HOSTNAME=0.0.0.0 \
+    PORT=3301
+RUN mkdir -p /app/apps/website/.next && chown -R node:node /app
+COPY --from=builder --chown=node:node /app/apps/website/.next/standalone ./
+COPY --from=builder --chown=node:node /app/apps/website/.next/static ./apps/website/.next/static
+COPY --from=builder --chown=node:node /app/apps/website/public ./apps/website/public
+USER node
+EXPOSE 3301
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+    CMD node -e "fetch('http://127.0.0.1:3301/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["node", "apps/website/server.js"]
