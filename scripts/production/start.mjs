@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 
 const secret = process.env.BETTER_AUTH_SECRET;
 if (!secret || secret.length < 32 || /change-me|placeholder/i.test(secret)) {
@@ -16,7 +17,10 @@ if (
   throw new Error("Set BETTER_AUTH_URL to the public HTTPS origin.");
 }
 await import("./migrate.mjs");
-const server = spawn(process.execPath, ["server.js"], {
+const serverEntry = existsSync("apps/app/server.js")
+  ? "apps/app/server.js"
+  : "server.js";
+const server = spawn(process.execPath, [serverEntry], {
   stdio: "inherit",
   env: {
     ...process.env,

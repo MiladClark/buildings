@@ -1,10 +1,7 @@
 # Coolify Custom Build Command: docker compose --project-name <application uuid> build
 # (no `--pull`, so cached base images are reused and Postgres is not re-pulled).
-# Mirrors for a host that cannot reach Docker Hub or npm, e.g.
-#   NODE_IMAGE=docker-mirror.liara.ir/library/node:24.22.3-bookworm-slim
-#   BACKUP_BASE_IMAGE=docker-mirror.liara.ir/library/postgres:17-alpine
-# POSTGRES_IMAGE changes the database container's image: leave it unset unless
-# the database itself should move to another image.
+# IMPORTANT: Volume names (`postgres-data`, `uploads`, `postgres-backups`) are preserved
+# verbatim so zero production data (including ساختمان رحمتی) is ever lost on redeploy.
 services:
   app:
     build:
@@ -17,11 +14,16 @@ services:
     expose:
       - "3300"
     environment:
-      # Coolify also parses this file during builds, without runtime secrets.
-      # Missing values fail closed in PostgreSQL init or the app entrypoint.
       DATABASE_URL: postgresql://vahedban:${POSTGRES_PASSWORD:-}@postgres:5432/vahedban
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://vahedban.ir}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://app.vahedban.ir}
+      BETTER_AUTH_TRUSTED_ORIGINS: ${BETTER_AUTH_TRUSTED_ORIGINS:-https://vahedban.ir,https://app.vahedban.ir}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://app.vahedban.ir}
+      NEXT_PUBLIC_WEBSITE_URL: ${NEXT_PUBLIC_WEBSITE_URL:-https://vahedban.ir}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+      SUPER_ADMIN_PHONES: ${SUPER_ADMIN_PHONES:-}
+      SUPER_ADMIN_EMAILS: ${SUPER_ADMIN_EMAILS:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       CHAT_UPLOAD_DIR: /app/data/chat-uploads
@@ -32,6 +34,29 @@ services:
       postgres:
         condition: service_healthy
     stop_grace_period: 30s
+
+  website:
+    build:
+      context: .
+      dockerfile: Dockerfile.website
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24.22.3-bookworm-slim}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://app.vahedban.ir}
+    restart: unless-stopped
+    expose:
+      - "3301"
+    environment:
+      DATABASE_URL: postgresql://vahedban:${POSTGRES_PASSWORD:-}@postgres:5432/vahedban
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://app.vahedban.ir}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-}
+      SUPER_ADMIN_PHONES: ${SUPER_ADMIN_PHONES:-}
+      SUPER_ADMIN_EMAILS: ${SUPER_ADMIN_EMAILS:-}
+    depends_on:
+      app:
+        condition: service_healthy
+    stop_grace_period: 20s
 
   postgres:
     image: ${POSTGRES_IMAGE:-postgres:17-alpine}

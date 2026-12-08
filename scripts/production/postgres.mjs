@@ -1,8 +1,14 @@
 import postgres from "postgres";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 
-export const migrationFolder = "./drizzle/postgresql";
+const here = path.dirname(fileURLToPath(import.meta.url));
+export const migrationFolder = existsSync("./drizzle/postgresql")
+  ? "./drizzle/postgresql"
+  : path.resolve(here, "../../packages/db/drizzle/postgresql");
 export const importOrder = [
   "building",
   "user",
