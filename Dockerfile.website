@@ -3,7 +3,9 @@ ARG NODE_IMAGE=node:24.22.3-bookworm-slim
 
 FROM ${NODE_IMAGE} AS dependencies
 WORKDIR /app
-RUN corepack enable && corepack prepare pnpm@12.5.1 --activate
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN --mount=type=cache,target=/root/.npm \
+    npm install -g pnpm@12.5.1 --registry="$NPM_REGISTRY" --no-audit --no-fund
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY apps/app/package.json apps/app/package.json
 COPY apps/website/package.json apps/website/package.json
@@ -11,9 +13,12 @@ COPY packages/db/package.json packages/db/package.json
 COPY packages/auth/package.json packages/auth/package.json
 COPY packages/payments/package.json packages/payments/package.json
 COPY packages/ui/package.json packages/ui/package.json
-ARG NPM_REGISTRY=https://registry.npmjs.org
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
     pnpm config set registry "$NPM_REGISTRY" && \
+    pnpm config set minimum-release-age 0 && \
+    pnpm config set fetch-retries 5 && \
+    pnpm config set fetch-retry-mintimeout 20000 && \
+    pnpm config set fetch-retry-maxtimeout 120000 && \
     pnpm install --frozen-lockfile
 
 FROM dependencies AS builder
