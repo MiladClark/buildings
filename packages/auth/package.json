@@ -1,0 +1,24 @@
+{
+  "name": "@vahedban/auth",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./kavenegar": "./src/kavenegar.ts",
+    "./crypto": "./src/crypto.ts",
+    "./otp": "./src/otp.ts"
+  },
+  "scripts": {
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@vahedban/db": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^5.8.3"
+  }
+}

@@ -29,6 +29,20 @@
       "when": 1793389922536,
       "tag": "0003_cynical_lake",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796654298927,
+      "tag": "0004_financial_upgrade",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796661772165,
+      "tag": "0005_saas_platform",
+      "breakpoints": true
     }
   ]
 }

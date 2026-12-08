@@ -1,8 +1,8 @@
 # See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
-# dependencies
-/node_modules
-/.pnp
+# Dependencies
+node_modules/
+.pnp
 .pnp.*
 .yarn/*
 !.yarn/patches
@@ -10,48 +10,48 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
-/coverage
+# Monorepo / build caches
+.turbo/
+.next/
+.next-*/
+out/
+build/
+dist/
+coverage/
 
-# next.js
-/.next/
-/.next-preview/
-/.next-*/
-/artifacts/
-/output/
-/tmp/
-/.taste-skill/
-/out/
+# TypeScript & Next.js generated files
+*.tsbuildinfo
+next-env.d.ts
 
-# production
-/build
-
-# local database
+# Local databases & runtime data
 /data/
 *.db
 *.db-shm
 *.db-wal
+*.sqlite
+*.sqlite3
 
-# misc
-.DS_Store
+# Environment & secrets (keep example templates tracked)
+.env*
+!**/.env.example
 *.pem
 client_secret*.json
 
-# debug
+# Temporary, preview & agent scratch directories
+/artifacts/
+/output/
+/tmp/
+.taste-skill/
+
+# Debug & log files
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+*.log
 
-# env files (can opt-in for committing if needed)
-.env*
-
-# vercel
+# Deployment & OS clutter
 .vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-# Keep the safe environment template in source control
-!.env.example
+.DS_Store
+Thumbs.db
+Desktop.ini
