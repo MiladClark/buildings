@@ -1,23 +1,22 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   Building2,
   Check,
-  CreditCard,
-  Headphones,
-  LayoutGrid,
-  LogOut,
-  MessageSquareText,
+  Search,
   Receipt,
   TicketPercent,
   X,
 } from "lucide-react";
-import { VahedbanLogo, formatToman, toPersianDigits as fa } from "@vahedban/ui";
-import type { GatewayProvider, PlanCode } from "@vahedban/db";
+import {
+  formatPersianInt,
+  formatToman,
+  toPersianDigits as fa,
+} from "@vahedban/ui";
+import type { GatewayProvider, ManagementPreset, PlanCode } from "@vahedban/db";
 import {
   createCouponAdmin,
   replyAdminTicket,
@@ -29,7 +28,25 @@ import {
   updateBuildingSubscriptionAdmin,
 } from "@/lib/actions/admin";
 
-type AdminProps = {
+import {
+  AdminShell,
+  adminHref,
+  adminSections,
+  type AdminSection,
+} from "./admin-shell";
+import { AdminOverview } from "./admin-overview";
+import {
+  adminDate,
+  adminSearchText,
+  gatewayTitle,
+  orderStatus,
+  planTitle,
+  presetTitle,
+  subscriptionStatus,
+} from "./admin-display";
+import "./admin-workspace.css";
+
+export type AdminProps = {
   adminName: string;
   stats: {
     totalBuildings: number;
@@ -45,7 +62,7 @@ type AdminProps = {
     city: string | null;
     unitCount: number;
     smsBalance: number;
-    preset: string;
+    preset: ManagementPreset;
     planCode: PlanCode;
     subStatus: "trial" | "active" | "past_due" | "expired" | "suspended";
     endsAt: string | null;
@@ -54,15 +71,15 @@ type AdminProps = {
     id: string;
     userName: string;
     buildingName: string;
-    kind: string;
-    planCode: string | null;
+    kind: "subscription" | "sms_pack";
+    planCode: PlanCode | null;
     billingCycle: string | null;
     smsCount: number | null;
     amountRial: number;
-    gatewayProvider: string;
+    gatewayProvider: GatewayProvider;
     cardTrackingCode: string | null;
     receiptImageUrl: string | null;
-    status: string;
+    status: keyof typeof orderStatus;
     createdAt: string;
   }[];
   gateways: {
@@ -120,9 +137,57 @@ type AdminProps = {
 export function AdminDashboard(props: AdminProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [tab, setTab] = useState<
-    "overview" | "buildings" | "orders" | "gateways" | "sms" | "support"
-  >("overview");
+  const location = useSearchParams();
+  const requestedSection = location.get("section");
+  const tab =
+    requestedSection && Object.hasOwn(adminSections, requestedSection)
+      ? (requestedSection as AdminSection)
+      : "overview";
+  const queuedOnly = location.get("queue") === "1";
+  const [search, setSearch] = useState("");
+  const normalizedSearch = adminSearchText(search);
+  const matches = (...values: (string | null)[]) =>
+    adminSearchText(values.join(" ")).includes(normalizedSearch);
+  const buildings =
+    tab === "buildings"
+      ? props.buildings.filter((b) =>
+          matches(b.name, b.city, planTitle[b.planCode]),
+        )
+      : [];
+  const orders =
+    tab === "orders"
+      ? props.orders.filter(
+          (o) =>
+            (!queuedOnly || o.status === "awaiting_review") &&
+            matches(
+              o.buildingName,
+              o.userName,
+              o.cardTrackingCode,
+              orderStatus[o.status][0],
+            ),
+        )
+      : [];
+  const tickets =
+    tab === "support"
+      ? props.tickets.filter(
+          (t) =>
+            (!queuedOnly || t.status === "open") &&
+            matches(t.subject, t.contactName, t.contactPhone, t.buildingName),
+        )
+      : [];
+
+  function navigate(section: AdminSection, queue = false) {
+    const href = adminHref(section) + (queue ? "&queue=1" : "");
+    if (href !== window.location.pathname + window.location.search) {
+      window.history.pushState(null, "", href);
+    }
+    setSearch("");
+  }
+
+  function toggleQueue() {
+    const href = adminHref(tab) + (queuedOnly ? "" : "&queue=1");
+    window.history.replaceState(null, "", href);
+  }
 
   // Building edit state
   const [smsAdd, setSmsAdd] = useState<Record<string, string>>({});
@@ -132,8 +197,12 @@ export function AdminDashboard(props: AdminProps) {
   const [kavMode, setKavMode] = useState<"demo" | "live">(props.kavenegar.mode);
   const [kavKey, setKavKey] = useState("");
   const [kavTpl, setKavTpl] = useState(props.kavenegar.otpTemplate);
-  const [kavNoticeTpl, setKavNoticeTpl] = useState(props.kavenegar.noticeTemplate);
-  const [kavPrice, setKavPrice] = useState(String(Math.ceil(props.kavenegar.pricePerSmsRial / 10)));
+  const [kavNoticeTpl, setKavNoticeTpl] = useState(
+    props.kavenegar.noticeTemplate,
+  );
+  const [kavPrice, setKavPrice] = useState(
+    String(Math.ceil(props.kavenegar.pricePerSmsRial / 10)),
+  );
 
   // Coupon create state
   const [cCode, setCCode] = useState("");
@@ -145,6 +214,9 @@ export function AdminDashboard(props: AdminProps) {
   const [replies, setReplies] = useState<Record<string, string>>({});
 
   // Gateway form states
+  const [selectedGateway, setSelectedGateway] = useState<
+    GatewayProvider | undefined
+  >(props.gateways[0]?.provider);
   const [gwStates, setGwStates] = useState(() =>
     Object.fromEntries(
       props.gateways.map((g) => [
@@ -162,153 +234,117 @@ export function AdminDashboard(props: AdminProps) {
     ),
   );
 
+  function runAction(action: () => Promise<void>) {
+    startTransition(async () => {
+      try {
+        await action();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        toast.error(
+          /^\p{Script=Arabic}/u.test(message)
+            ? message
+            : "عملیات انجام نشد. دوباره تلاش کنید.",
+        );
+      }
+    });
+  }
+
   async function logout() {
-    await fetch("/api/admin/logout", { method: "POST" });
-    router.push("/admin/login");
-    router.refresh();
+    try {
+      const response = await fetch("/api/admin/logout", { method: "POST" });
+      if (!response.ok) throw new Error();
+      router.replace("/admin/login");
+      router.refresh();
+    } catch {
+      toast.error("خروج انجام نشد. دوباره تلاش کنید.");
+    }
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <VahedbanLogo size={36} showShadow={false} />
-            <div>
-              <p className="text-sm font-extrabold">پنل سوپرادمین واحدبان</p>
-              <p className="text-[11px] text-muted-foreground">
-                مدیریت فروش، اشتراک‌ها، درگاه‌ها، کاوه‌نگار و پشتیبانی ({props.adminName})
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 text-xs">
-            <Link
-              href="/"
-              className="rounded-lg border border-border px-3 py-1.5 font-medium hover:bg-muted"
-            >
-              مشاهده وب‌سایت
-            </Link>
-            <button
-              type="button"
-              onClick={logout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-destructive hover:bg-destructive/10"
-            >
-              <LogOut size={14} />
-              خروج
-            </button>
-          </div>
-        </div>
-      </header>
+    <AdminShell
+      section={tab}
+      adminName={props.adminName}
+      counts={{
+        orders: props.stats.pendingReviews,
+        support: props.stats.openTickets,
+      }}
+      onNavigate={navigate}
+      onLogout={logout}
+    >
+      {tab === "overview" && <AdminOverview {...props} onNavigate={navigate} />}
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-        <nav className="flex flex-wrap gap-2 border-b border-border pb-3 text-xs">
-          {[
-            { id: "overview" as const, label: "نمای کلی", icon: LayoutGrid },
-            { id: "buildings" as const, label: `ساختمان‌ها (${fa(String(props.buildings.length))})`, icon: Building2 },
-            {
-              id: "orders" as const,
-              label: `سفارش‌ها و فیش‌ها${props.stats.pendingReviews ? ` (${fa(String(props.stats.pendingReviews))})` : ""}`,
-              icon: Receipt,
-            },
-            { id: "gateways" as const, label: "درگاه‌ها و تخفیف", icon: CreditCard },
-            { id: "sms" as const, label: "پیامک کاوه‌نگار", icon: MessageSquareText },
-            {
-              id: "support" as const,
-              label: `پشتیبانی و دمو (${fa(String(props.stats.openTickets))})`,
-              icon: Headphones,
-            },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-medium transition-colors ${
-                tab === item.id
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              <item.icon size={14} />
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        {tab === "overview" && (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {[
-                { label: "تعداد کل ساختمان‌ها", val: fa(String(props.stats.totalBuildings)) },
-                { label: "کل واحدهای فعال", val: fa(String(props.stats.totalUnits)) },
-                { label: "درآمد تاییدشده فروش", val: formatToman(props.stats.paidRevenueRial) },
-                { label: "فیش کارت‌به‌کارت در انتظار بررسی", val: fa(String(props.stats.pendingReviews)) },
-                { label: "تیکت‌ها و درخواست‌های باز", val: fa(String(props.stats.openTickets)) },
-                { label: "پیامک‌های ارسال‌شده", val: fa(String(props.stats.smsSentCount)) },
-              ].map((s) => (
-                <div key={s.label} className="panel p-5">
-                  <p className="text-xs text-muted-foreground">{s.label}</p>
-                  <p className="mt-2.5 text-2xl font-extrabold text-primary">
-                    {s.val}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {tab === "buildings" && (
-          <section className="panel divide-y divide-border">
-            {props.buildings.map((b) => (
-              <div
-                key={b.id}
-                className="flex flex-wrap items-center justify-between gap-4 p-5 text-xs"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-bold">{b.name}</h3>
-                    <span
-                      className={`status ${
-                        b.planCode === "vip_lifetime" || b.subStatus === "active"
-                          ? "status-success"
-                          : b.subStatus === "suspended"
-                            ? "status-danger"
-                            : "status-warning"
-                      }`}
-                    >
-                      {b.planCode} · {b.subStatus}
-                    </span>
+      {tab === "buildings" && (
+        <section aria-label="فهرست ساختمان‌ها" className="admin-panel">
+          <AdminListFilter
+            label="جست‌وجوی ساختمان یا شهر"
+            value={search}
+            count={buildings.length}
+            onChange={setSearch}
+          />
+          {buildings.length === 0 && (
+            <p className="admin-empty">
+              {search.trim()
+                ? "ساختمانی با این مشخصات پیدا نشد."
+                : "هنوز ساختمانی ثبت نشده است."}
+            </p>
+          )}
+          <div className="admin-records">
+            {buildings.map((b) => (
+              <div key={b.id} className="admin-record">
+                <div className="admin-record-identity">
+                  <span className="admin-icon-tile">
+                    <Building2 size={19} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="admin-record-title">{b.name}</h2>
+                      <span
+                        className={
+                          "status " + subscriptionStatus[b.subStatus][1]
+                        }
+                      >
+                        {subscriptionStatus[b.subStatus][0]}
+                      </span>
+                    </div>
+                    <p className="admin-record-meta">
+                      {b.city && <span>{b.city}</span>}
+                      <span>{formatPersianInt(b.unitCount)} واحد</span>
+                      <span>{planTitle[b.planCode]}</span>
+                      <span>{presetTitle[b.preset]}</span>
+                    </p>
+                    <p className="admin-record-meta">
+                      <span>اعتبار پیامک {formatPersianInt(b.smsBalance)}</span>
+                      {b.endsAt && (
+                        <span>پایان اشتراک {adminDate(b.endsAt)}</span>
+                      )}
+                    </p>
                   </div>
-                  <p className="text-muted-foreground">
-                    {b.city || "شهر ثبت نشده"} · {fa(String(b.unitCount))} واحد ·
-                    اعتبار پیامک: <strong>{fa(String(b.smsBalance))}</strong> · مدل:{" "}
-                    {b.preset}
-                  </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="admin-record-actions">
                   <button
                     type="button"
                     disabled={pending}
                     onClick={() =>
-                      startTransition(async () => {
+                      runAction(async () => {
                         await updateBuildingSubscriptionAdmin({
                           buildingId: b.id,
                           planCode: "vip_lifetime",
                           status: "active",
                         });
-                        toast.success(`وضعیت VIP دائمی برای «${b.name}» فعال شد.`);
+                        toast.success(`اشتراک دائمی برای «${b.name}» فعال شد.`);
                         router.refresh();
                       })
                     }
-                    className="rounded-lg border border-primary/40 bg-secondary px-2.5 py-1.5 font-medium text-primary hover:bg-primary hover:text-primary-foreground"
+                    className="admin-button"
                   >
-                    تنظیم VIP دائمی
+                    فعال‌سازی اشتراک دائمی
                   </button>
                   <button
                     type="button"
                     disabled={pending}
                     onClick={() =>
-                      startTransition(async () => {
+                      runAction(async () => {
                         await updateBuildingSubscriptionAdmin({
                           buildingId: b.id,
                           planCode: b.planCode === "trial" ? "pro" : b.planCode,
@@ -319,26 +355,28 @@ export function AdminDashboard(props: AdminProps) {
                         router.refresh();
                       })
                     }
-                    className="rounded-lg border border-border px-2.5 py-1.5 hover:bg-muted"
+                    className="admin-button"
                   >
-                    +۳۰ روز
+                    تمدید ۳۰ روز
                   </button>
                   <button
                     type="button"
                     disabled={pending}
                     onClick={() =>
-                      startTransition(async () => {
+                      runAction(async () => {
                         await updateBuildingSubscriptionAdmin({
                           buildingId: b.id,
                           planCode: b.planCode,
                           status:
-                            b.subStatus === "suspended" ? "active" : "suspended",
+                            b.subStatus === "suspended"
+                              ? "active"
+                              : "suspended",
                         });
                         toast.success("وضعیت ساختمان به‌روز شد.");
                         router.refresh();
                       })
                     }
-                    className="rounded-lg border border-border px-2.5 py-1.5 text-destructive hover:bg-destructive/10"
+                    className="admin-button admin-button--danger"
                   >
                     {b.subStatus === "suspended" ? "رفع تعلیق" : "تعلیق"}
                   </button>
@@ -346,24 +384,28 @@ export function AdminDashboard(props: AdminProps) {
                     <input
                       type="number"
                       min={1}
-                      placeholder="+پیامک"
+                      aria-label={"تعداد پیامک برای " + b.name}
+                      placeholder="تعداد پیامک"
                       value={smsAdd[b.id] ?? ""}
                       onChange={(e) =>
                         setSmsAdd((p) => ({ ...p, [b.id]: e.target.value }))
                       }
-                      className="form-control !h-8 w-20 !px-2 text-xs"
+                      className="form-control w-28 !px-2 text-xs"
                     />
                     <button
                       type="button"
-                      disabled={pending}
+                      disabled={pending || Number(smsAdd[b.id] || 0) <= 0}
                       onClick={() => {
                         const qty = Number(smsAdd[b.id] || 0);
                         if (qty <= 0) return;
-                        startTransition(async () => {
+                        runAction(async () => {
                           await updateBuildingSubscriptionAdmin({
                             buildingId: b.id,
                             planCode: b.planCode,
-                            status: b.subStatus === "past_due" ? "active" : b.subStatus,
+                            status:
+                              b.subStatus === "past_due"
+                                ? "active"
+                                : b.subStatus,
                             smsTopUp: qty,
                           });
                           setSmsAdd((p) => ({ ...p, [b.id]: "" }));
@@ -371,71 +413,90 @@ export function AdminDashboard(props: AdminProps) {
                           router.refresh();
                         });
                       }}
-                      className="rounded-lg bg-primary px-2.5 py-1.5 font-medium text-primary-foreground"
+                      className="admin-button admin-button--primary"
                     >
-                      شارژ
+                      شارژ پیامک
                     </button>
                   </div>
                 </div>
               </div>
             ))}
-          </section>
-        )}
+          </div>
+        </section>
+      )}
 
-        {tab === "orders" && (
-          <section className="panel divide-y divide-border">
-            {props.orders.length === 0 ? (
-              <p className="p-8 text-center text-xs text-muted-foreground">
-                هنوز سفارشی ثبت نشده است.
-              </p>
-            ) : (
-              props.orders.map((o) => (
-                <div
-                  key={o.id}
-                  className="flex flex-wrap items-center justify-between gap-4 p-5 text-xs"
-                >
-                  <div className="space-y-1">
-                    <p className="font-bold">
-                      {o.buildingName} · {o.userName} —{" "}
-                      {o.kind === "sms_pack"
-                        ? `بسته ${fa(String(o.smsCount ?? 0))} پیامک`
-                        : `اشتراک ${o.planCode} (${o.billingCycle === "yearly" ? "سالانه" : "ماهانه"})`}
-                    </p>
-                    <p className="text-muted-foreground">
-                      درگاه: {o.gatewayProvider} · مبلغ:{" "}
-                      <strong className="text-foreground">
-                        {formatToman(o.amountRial)}
-                      </strong>
-                      {o.cardTrackingCode && ` · پیگیری: ${o.cardTrackingCode}`}
-                    </p>
-                    {o.receiptImageUrl && (
-                      <a
-                        href={o.receiptImageUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-block text-primary underline"
-                      >
-                        مشاهده تصویر فیش واریزی
-                      </a>
-                    )}
+      {tab === "orders" && (
+        <section className="admin-panel" aria-label="فهرست سفارش‌ها">
+          <AdminListFilter
+            label="جست‌وجوی ساختمان، نام یا کد پیگیری"
+            value={search}
+            count={orders.length}
+            onChange={setSearch}
+            queue={{
+              label: "در انتظار بررسی",
+              active: queuedOnly,
+              toggle: toggleQueue,
+            }}
+          />
+          {orders.length === 0 ? (
+            <p className="admin-empty">
+              {search.trim()
+                ? "سفارشی با این مشخصات پیدا نشد."
+                : queuedOnly
+                  ? "فیشی در انتظار بررسی نیست."
+                  : "هنوز سفارشی ثبت نشده است."}
+            </p>
+          ) : (
+            <div className="admin-records">
+              {orders.map((o) => (
+                <div key={o.id} className="admin-record">
+                  <div className="admin-record-identity">
+                    <span className="admin-icon-tile">
+                      <Receipt size={19} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="admin-record-title">{o.buildingName}</h2>
+                      <p className="admin-record-meta">
+                        <span>{o.userName}</span>
+                        <span>
+                          {o.kind === "sms_pack"
+                            ? "بسته " +
+                              formatPersianInt(o.smsCount ?? 0) +
+                              " پیامک"
+                            : "اشتراک " +
+                              (o.planCode ? planTitle[o.planCode] : "") +
+                              (o.billingCycle === "yearly"
+                                ? " سالانه"
+                                : " ماهانه")}
+                        </span>
+                        <span>{adminDate(o.createdAt)}</span>
+                      </p>
+                      <p className="admin-record-meta">
+                        <strong className="text-foreground">
+                          {formatToman(o.amountRial)}
+                        </strong>
+                        <span>{gatewayTitle[o.gatewayProvider]}</span>
+                        {o.cardTrackingCode && (
+                          <span>
+                            کد پیگیری <bdi>{fa(o.cardTrackingCode)}</bdi>
+                          </span>
+                        )}
+                      </p>
+                      {o.receiptImageUrl && (
+                        <a
+                          href={o.receiptImageUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="admin-text-link"
+                        >
+                          مشاهده تصویر فیش
+                        </a>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`status ${
-                        o.status === "paid"
-                          ? "status-success"
-                          : o.status === "awaiting_review"
-                            ? "status-warning"
-                            : "status-neutral"
-                      }`}
-                    >
-                      {o.status === "paid"
-                        ? "تأییدشده"
-                        : o.status === "awaiting_review"
-                          ? "در انتظار تأیید فیش"
-                          : o.status === "rejected"
-                            ? "ردشده"
-                            : o.status}
+                  <div className="admin-record-actions">
+                    <span className={"status " + orderStatus[o.status][1]}>
+                      {orderStatus[o.status][0]}
                     </span>
                     {o.status === "awaiting_review" && (
                       <>
@@ -443,13 +504,13 @@ export function AdminDashboard(props: AdminProps) {
                           type="button"
                           disabled={pending}
                           onClick={() =>
-                            startTransition(async () => {
+                            runAction(async () => {
                               await reviewOrderAdmin(o.id, "approve");
                               toast.success("سفارش تأیید و فعال شد.");
                               router.refresh();
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 font-medium text-primary-foreground"
+                          className="admin-button admin-button--primary"
                         >
                           <Check size={14} />
                           تأیید و فعال‌سازی
@@ -458,13 +519,13 @@ export function AdminDashboard(props: AdminProps) {
                           type="button"
                           disabled={pending}
                           onClick={() =>
-                            startTransition(async () => {
+                            runAction(async () => {
                               await reviewOrderAdmin(o.id, "reject");
                               toast.success("سفارش رد شد.");
                               router.refresh();
                             })
                           }
-                          className="inline-flex items-center gap-1 rounded-lg border border-destructive/40 px-3 py-1.5 text-destructive"
+                          className="admin-button admin-button--danger"
                         >
                           <X size={14} />
                           رد
@@ -473,25 +534,53 @@ export function AdminDashboard(props: AdminProps) {
                     )}
                   </div>
                 </div>
-              ))
-            )}
-          </section>
-        )}
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
-        {tab === "gateways" && (
-          <div className="grid items-start gap-6 lg:grid-cols-[1.3fr_1fr]">
-            <div className="space-y-4">
-              {props.gateways.map((g) => {
+      {tab === "gateways" && (
+        <div className="admin-settings-grid">
+          <div className="admin-panel admin-config">
+            <label className="admin-field">
+              <span>درگاه پرداخت</span>
+              <select
+                value={selectedGateway ?? ""}
+                onChange={(event) =>
+                  setSelectedGateway(event.target.value as GatewayProvider)
+                }
+                className="form-control"
+                disabled={pending || props.gateways.length === 0}
+              >
+                {props.gateways.length === 0 && (
+                  <option value="">درگاهی تعریف نشده است</option>
+                )}
+                {props.gateways.map((gateway) => (
+                  <option key={gateway.provider} value={gateway.provider}>
+                    {gateway.displayName} ·{" "}
+                    {gateway.enabled ? "فعال" : "غیرفعال"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {props.gateways
+              .filter((gateway) => gateway.provider === selectedGateway)
+              .map((g) => {
                 const st = gwStates[g.provider];
                 return (
-                  <div key={g.provider} className="panel space-y-3 p-5 text-xs">
+                  <div key={g.provider} className="admin-config-details">
                     <div className="flex items-center justify-between">
                       <div>
-                        <h3 className="text-sm font-bold">{g.displayName}</h3>
-                        <p className="text-muted-foreground">
-                          کد: {g.provider} ·{" "}
-                          {g.hasMerchantKey ? "کلید تنظیم شده" : "بدون کلید"}
-                        </p>
+                        <h2 className="admin-record-title">{g.displayName}</h2>
+                        {g.provider !== "card_to_card" &&
+                          g.provider !== "mock" && (
+                            <p className="text-muted-foreground">
+                              {g.hasMerchantKey
+                                ? "کلید اتصال ثبت شده"
+                                : "کلید اتصال ثبت نشده"}
+                            </p>
+                          )}
                       </div>
                       <label className="flex cursor-pointer items-center gap-2 font-medium">
                         <input
@@ -500,7 +589,10 @@ export function AdminDashboard(props: AdminProps) {
                           onChange={(e) =>
                             setGwStates((p) => ({
                               ...p,
-                              [g.provider]: { ...st, enabled: e.target.checked },
+                              [g.provider]: {
+                                ...st,
+                                enabled: e.target.checked,
+                              },
                             }))
                           }
                         />
@@ -513,29 +605,38 @@ export function AdminDashboard(props: AdminProps) {
                         <input
                           className="form-control"
                           dir="ltr"
+                          aria-label="شماره کارت"
                           placeholder="شماره کارت"
                           value={st.cardNumber}
                           onChange={(e) =>
                             setGwStates((p) => ({
                               ...p,
-                              [g.provider]: { ...st, cardNumber: e.target.value },
+                              [g.provider]: {
+                                ...st,
+                                cardNumber: e.target.value,
+                              },
                             }))
                           }
                         />
                         <input
                           className="form-control"
+                          aria-label="نام صاحب حساب"
                           placeholder="نام صاحب حساب"
                           value={st.cardHolder}
                           onChange={(e) =>
                             setGwStates((p) => ({
                               ...p,
-                              [g.provider]: { ...st, cardHolder: e.target.value },
+                              [g.provider]: {
+                                ...st,
+                                cardHolder: e.target.value,
+                              },
                             }))
                           }
                         />
                         <input
                           className="form-control"
                           dir="ltr"
+                          aria-label="شماره شبا"
                           placeholder="شماره شبا IR..."
                           value={st.sheba}
                           onChange={(e) =>
@@ -552,10 +653,11 @@ export function AdminDashboard(props: AdminProps) {
                           className="form-control"
                           dir="ltr"
                           type="password"
+                          aria-label="کلید اتصال درگاه"
                           placeholder={
                             g.hasMerchantKey
                               ? "کلید جدید (برای تغییر وارد کنید)"
-                              : "Merchant ID / API Token"
+                              : "کلید اتصال درگاه"
                           }
                           value={st.merchantKey}
                           onChange={(e) =>
@@ -575,11 +677,14 @@ export function AdminDashboard(props: AdminProps) {
                             onChange={(e) =>
                               setGwStates((p) => ({
                                 ...p,
-                                [g.provider]: { ...st, sandbox: e.target.checked },
+                                [g.provider]: {
+                                  ...st,
+                                  sandbox: e.target.checked,
+                                },
                               }))
                             }
                           />
-                          حالت Sandbox
+                          حالت آزمایشی
                         </label>
                       </div>
                     ) : null}
@@ -588,7 +693,7 @@ export function AdminDashboard(props: AdminProps) {
                       type="button"
                       disabled={pending}
                       onClick={() =>
-                        startTransition(async () => {
+                        runAction(async () => {
                           await saveGatewayConfigAdmin({
                             provider: g.provider,
                             displayName: st.displayName,
@@ -603,264 +708,301 @@ export function AdminDashboard(props: AdminProps) {
                           router.refresh();
                         })
                       }
-                      className="rounded-lg bg-primary px-4 py-2 font-medium text-primary-foreground"
+                      className="admin-button admin-button--primary"
                     >
                       ذخیره تنظیمات درگاه
                     </button>
                   </div>
                 );
               })}
-            </div>
+          </div>
 
-            <section className="panel space-y-4 p-5 text-xs">
-              <div className="flex items-center gap-2">
-                <TicketPercent size={17} className="text-primary" />
-                <h3 className="text-sm font-bold">کدهای تخفیف</h3>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  className="form-control"
-                  dir="ltr"
-                  placeholder="کد (مثلاً BAHAR30)"
-                  value={cCode}
-                  onChange={(e) => setCCode(e.target.value)}
-                />
+          <section className="admin-panel admin-config">
+            <div className="flex items-center gap-2">
+              <TicketPercent size={17} className="text-primary" />
+              <h2 className="admin-record-title">کدهای تخفیف</h2>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                className="form-control"
+                dir="ltr"
+                aria-label="کد تخفیف"
+                placeholder="کد (مثلاً BAHAR30)"
+                value={cCode}
+                onChange={(e) => setCCode(e.target.value)}
+              />
+              <select
+                className="form-control"
+                aria-label="نوع تخفیف"
+                value={cType}
+                onChange={(e) =>
+                  setCType(e.target.value as "percent" | "fixed")
+                }
+              >
+                <option value="percent">درصدی (٪)</option>
+                <option value="fixed">مبلغ ثابت (تومان)</option>
+              </select>
+              <input
+                className="form-control"
+                type="number"
+                aria-label="مقدار تخفیف"
+                placeholder="مقدار"
+                value={cValue}
+                onChange={(e) => setCValue(e.target.value)}
+              />
+              <input
+                className="form-control"
+                type="number"
+                aria-label="سقف مصرف"
+                placeholder="سقف مصرف (اختیاری)"
+                value={cMax}
+                onChange={(e) => setCMax(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() =>
+                runAction(async () => {
+                  try {
+                    await createCouponAdmin({
+                      code: cCode,
+                      discountType: cType,
+                      discountValue:
+                        cType === "fixed"
+                          ? Number(cValue) * 10
+                          : Number(cValue),
+                      maxUses: cMax ? Number(cMax) : null,
+                    });
+                    setCCode("");
+                    toast.success("کد تخفیف ساخته شد.");
+                    router.refresh();
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "خطا");
+                  }
+                })
+              }
+              className="admin-button admin-button--primary w-full"
+            >
+              ساخت کد تخفیف
+            </button>
+
+            <div className="divide-y divide-border pt-2">
+              {props.coupons.map((c) => (
+                <div
+                  key={c.code}
+                  className="flex items-center justify-between py-2.5"
+                >
+                  <div>
+                    <p dir="ltr" className="font-mono font-bold">
+                      {c.code}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {c.discountType === "percent"
+                        ? `${fa(String(c.discountValue))}٪`
+                        : formatToman(c.discountValue)}{" "}
+                      · مصرف: {fa(String(c.usedCount))}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      runAction(async () => {
+                        await toggleCouponAdmin(c.code, !c.active);
+                        router.refresh();
+                      })
+                    }
+                    className="admin-button"
+                  >
+                    {c.active ? "غیرفعال کن" : "فعال کن"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {tab === "sms" && (
+        <div className="admin-settings-grid">
+          <section className="admin-panel admin-config">
+            <h2 className="text-sm font-bold">اتصال کاوه‌نگار</h2>
+            <label className="flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={kavEnabled}
+                onChange={(e) => setKavEnabled(e.target.checked)}
+              />
+              سرویس پیامک کاوه‌نگار در پلتفرم فعال باشد
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="kavenegar-mode">حالت اجرا</label>
                 <select
+                  id="kavenegar-mode"
                   className="form-control"
-                  value={cType}
+                  value={kavMode}
                   onChange={(e) =>
-                    setCType(e.target.value as "percent" | "fixed")
+                    setKavMode(e.target.value as "demo" | "live")
                   }
                 >
-                  <option value="percent">درصدی (٪)</option>
-                  <option value="fixed">مبلغ ثابت (تومان)</option>
+                  <option value="demo">آزمایشی (نمایش کد)</option>
+                  <option value="live">زنده (ارسال کاوه‌نگار)</option>
                 </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="kavenegar-otp-template">الگوی کد ورود</label>
                 <input
+                  id="kavenegar-otp-template"
                   className="form-control"
-                  type="number"
-                  placeholder="مقدار"
-                  value={cValue}
-                  onChange={(e) => setCValue(e.target.value)}
-                />
-                <input
-                  className="form-control"
-                  type="number"
-                  placeholder="سقف مصرف (اختیاری)"
-                  value={cMax}
-                  onChange={(e) => setCMax(e.target.value)}
+                  dir="ltr"
+                  value={kavTpl}
+                  onChange={(e) => setKavTpl(e.target.value)}
                 />
               </div>
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() =>
-                  startTransition(async () => {
-                    try {
-                      await createCouponAdmin({
-                        code: cCode,
-                        discountType: cType,
-                        discountValue:
-                          cType === "fixed"
-                            ? Number(cValue) * 10
-                            : Number(cValue),
-                        maxUses: cMax ? Number(cMax) : null,
-                      });
-                      setCCode("");
-                      toast.success("کد تخفیف ساخته شد.");
-                      router.refresh();
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "خطا");
-                    }
-                  })
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="kavenegar-key">کلید اتصال کاوه‌نگار</label>
+              <input
+                id="kavenegar-key"
+                className="form-control"
+                dir="ltr"
+                type="password"
+                placeholder={
+                  props.kavenegar.hasApiKey
+                    ? "کلید ثبت شده (برای جایگزینی وارد کنید)"
+                    : "API Key کاوه‌نگار"
                 }
-                className="w-full rounded-lg bg-primary py-2 font-medium text-primary-foreground"
-              >
-                ساخت کد تخفیف
-              </button>
+                value={kavKey}
+                onChange={(e) => setKavKey(e.target.value)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="kavenegar-notice-template">
+                  الگوی اطلاع‌رسانی (اختیاری)
+                </label>
+                <input
+                  id="kavenegar-notice-template"
+                  className="form-control"
+                  dir="ltr"
+                  value={kavNoticeTpl}
+                  onChange={(e) => setKavNoticeTpl(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="kavenegar-price">
+                  نرخ پایه هر پیامک (تومان)
+                </label>
+                <input
+                  id="kavenegar-price"
+                  className="form-control"
+                  type="number"
+                  value={kavPrice}
+                  onChange={(e) => setKavPrice(e.target.value)}
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() =>
+                runAction(async () => {
+                  await saveKavenegarConfigAdmin({
+                    enabled: kavEnabled,
+                    mode: kavMode,
+                    apiKey: kavKey,
+                    otpTemplate: kavTpl,
+                    noticeTemplate: kavNoticeTpl,
+                    pricePerSmsRial: Number(kavPrice || 50) * 10,
+                  });
+                  setKavKey("");
+                  toast.success("تنظیمات کاوه‌نگار ذخیره شد.");
+                  router.refresh();
+                })
+              }
+              className="admin-button admin-button--primary w-full"
+            >
+              ذخیره تنظیمات پیامک
+            </button>
+          </section>
 
-              <div className="divide-y divide-border pt-2">
-                {props.coupons.map((c) => (
+          <section className="admin-panel admin-config">
+            <h2 className="mb-4 text-sm font-bold">گزارش آخرین پیامک‌ها</h2>
+            {props.smsLogs.length === 0 ? (
+              <p className="text-muted-foreground">هنوز پیامکی ثبت نشده است.</p>
+            ) : (
+              <div className="divide-y divide-border">
+                {props.smsLogs.map((l) => (
                   <div
-                    key={c.code}
+                    key={l.id}
                     className="flex items-center justify-between py-2.5"
                   >
                     <div>
-                      <p dir="ltr" className="font-mono font-bold">
-                        {c.code}
+                      <p dir="ltr" className="font-mono font-semibold">
+                        {l.phone}
                       </p>
                       <p className="text-muted-foreground">
-                        {c.discountType === "percent"
-                          ? `${fa(String(c.discountValue))}٪`
-                          : formatToman(c.discountValue)}{" "}
-                        · مصرف: {fa(String(c.usedCount))}
+                        {l.kind} · {l.template}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        startTransition(async () => {
-                          await toggleCouponAdmin(c.code, !c.active);
-                          router.refresh();
-                        })
-                      }
-                      className="rounded-lg border border-border px-2.5 py-1"
+                    <span
+                      className={`status ${
+                        l.status === "sent"
+                          ? "status-success"
+                          : l.status === "demo"
+                            ? "status-warning"
+                            : "status-danger"
+                      }`}
                     >
-                      {c.active ? "غیرفعال کن" : "فعال کن"}
-                    </button>
+                      {l.status === "sent"
+                        ? "ارسال‌شده"
+                        : l.status === "demo"
+                          ? "آزمایشی"
+                          : "ناموفق"}
+                    </span>
                   </div>
                 ))}
               </div>
-            </section>
-          </div>
-        )}
+            )}
+          </section>
+        </div>
+      )}
 
-        {tab === "sms" && (
-          <div className="grid items-start gap-6 lg:grid-cols-[1fr_1.3fr]">
-            <section className="panel space-y-4 p-6 text-xs">
-              <h2 className="text-sm font-bold">تنظیمات اتصال کاوه‌نگار (appverify)</h2>
-              <label className="flex items-center gap-2 font-medium">
-                <input
-                  type="checkbox"
-                  checked={kavEnabled}
-                  onChange={(e) => setKavEnabled(e.target.checked)}
-                />
-                سرویس پیامک کاوه‌نگار در پلتفرم فعال باشد
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label>حالت اجرا</label>
-                  <select
-                    className="form-control"
-                    value={kavMode}
-                    onChange={(e) =>
-                      setKavMode(e.target.value as "demo" | "live")
-                    }
-                  >
-                    <option value="demo">آزمایشی (نمایش کد)</option>
-                    <option value="live">زنده (ارسال کاوه‌نگار)</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label>نام تمپلیت OTP</label>
-                  <input
-                    className="form-control"
-                    dir="ltr"
-                    value={kavTpl}
-                    onChange={(e) => setKavTpl(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label>کلید API کاوه‌نگار (ذخیره رمزنگاری‌شده AES-256)</label>
-                <input
-                  className="form-control"
-                  dir="ltr"
-                  type="password"
-                  placeholder={
-                    props.kavenegar.hasApiKey
-                      ? "کلید ثبت شده (برای جایگزینی وارد کنید)"
-                      : "API Key کاوه‌نگار"
-                  }
-                  value={kavKey}
-                  onChange={(e) => setKavKey(e.target.value)}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label>تمپلیت اطلاع‌رسانی (اختیاری)</label>
-                  <input
-                    className="form-control"
-                    dir="ltr"
-                    value={kavNoticeTpl}
-                    onChange={(e) => setKavNoticeTpl(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label>نرخ پایه هر پیامک (تومان)</label>
-                  <input
-                    className="form-control"
-                    type="number"
-                    value={kavPrice}
-                    onChange={(e) => setKavPrice(e.target.value)}
-                  />
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() =>
-                  startTransition(async () => {
-                    await saveKavenegarConfigAdmin({
-                      enabled: kavEnabled,
-                      mode: kavMode,
-                      apiKey: kavKey,
-                      otpTemplate: kavTpl,
-                      noticeTemplate: kavNoticeTpl,
-                      pricePerSmsRial: Number(kavPrice || 50) * 10,
-                    });
-                    setKavKey("");
-                    toast.success("تنظیمات کاوه‌نگار ذخیره شد.");
-                    router.refresh();
-                  })
-                }
-                className="w-full rounded-xl bg-primary py-2.5 font-semibold text-primary-foreground"
-              >
-                ذخیره تنظیمات کاوه‌نگار
-              </button>
-            </section>
-
-            <section className="panel p-6 text-xs">
-              <h2 className="mb-4 text-sm font-bold">گزارش آخرین پیامک‌ها</h2>
-              {props.smsLogs.length === 0 ? (
-                <p className="text-muted-foreground">هنوز پیامکی ثبت نشده است.</p>
-              ) : (
-                <div className="divide-y divide-border">
-                  {props.smsLogs.map((l) => (
-                    <div
-                      key={l.id}
-                      className="flex items-center justify-between py-2.5"
-                    >
-                      <div>
-                        <p dir="ltr" className="font-mono font-semibold">
-                          {l.phone}
-                        </p>
-                        <p className="text-muted-foreground">
-                          {l.kind} · {l.template}
-                        </p>
-                      </div>
-                      <span
-                        className={`status ${
-                          l.status === "sent"
-                            ? "status-success"
-                            : l.status === "demo"
-                              ? "status-warning"
-                              : "status-danger"
-                        }`}
-                      >
-                        {l.status}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
-        )}
-
-        {tab === "support" && (
-          <div className="space-y-4">
-            {props.tickets.length === 0 ? (
-              <div className="panel p-8 text-center text-xs text-muted-foreground">
-                هنوز تیکت یا درخواست مشاوره‌ای ثبت نشده است.
-              </div>
-            ) : (
-              props.tickets.map((t) => (
-                <div key={t.id} className="panel space-y-4 p-5 text-xs">
+      {tab === "support" && (
+        <section
+          className="admin-panel"
+          aria-label="فهرست درخواست‌های پشتیبانی"
+        >
+          <AdminListFilter
+            label="جست‌وجوی موضوع، نام یا موبایل"
+            value={search}
+            count={tickets.length}
+            onChange={setSearch}
+            queue={{
+              label: "فقط درخواست‌های باز",
+              active: queuedOnly,
+              toggle: toggleQueue,
+            }}
+          />
+          {tickets.length === 0 ? (
+            <p className="admin-empty">
+              {search.trim()
+                ? "درخواستی با این مشخصات پیدا نشد."
+                : queuedOnly
+                  ? "درخواست بازی وجود ندارد."
+                  : "هنوز درخواستی ثبت نشده است."}
+            </p>
+          ) : (
+            <div className="admin-records">
+              {tickets.map((t) => (
+                <article key={t.id} className="admin-ticket">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-bold">{t.subject}</h3>
+                      <h2 className="admin-record-title">{t.subject}</h2>
                       <p className="mt-1 text-muted-foreground">
-                        {t.contactName} · <span dir="ltr">{fa(t.contactPhone)}</span>
+                        {t.contactName} ·{" "}
+                        <span dir="ltr">{fa(t.contactPhone)}</span>
                         {t.buildingName ? ` · ساختمان ${t.buildingName}` : ""} ·
                         دسته:{" "}
                         {t.category === "demo"
@@ -892,12 +1034,12 @@ export function AdminDashboard(props: AdminProps) {
                         <button
                           type="button"
                           onClick={() =>
-                            startTransition(async () => {
+                            runAction(async () => {
                               await setAdminTicketStatus(t.id, "closed");
                               router.refresh();
                             })
                           }
-                          className="rounded-lg border border-border px-2.5 py-1"
+                          className="admin-button"
                         >
                           بستن تیکت
                         </button>
@@ -920,10 +1062,11 @@ export function AdminDashboard(props: AdminProps) {
                     ))}
                   </div>
                   {t.status !== "closed" && (
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2 sm:flex-nowrap">
                       <input
                         className="form-control"
-                        placeholder="پاسخ به مدیر یا مشتری..."
+                        aria-label={"پاسخ به " + t.subject}
+                        placeholder="پاسخ را بنویسید"
                         value={replies[t.id] ?? ""}
                         onChange={(e) =>
                           setReplies((p) => ({ ...p, [t.id]: e.target.value }))
@@ -931,29 +1074,71 @@ export function AdminDashboard(props: AdminProps) {
                       />
                       <button
                         type="button"
-                        disabled={pending}
+                        disabled={pending || !(replies[t.id] ?? "").trim()}
                         onClick={() => {
                           const text = (replies[t.id] ?? "").trim();
                           if (!text) return;
-                          startTransition(async () => {
+                          runAction(async () => {
                             await replyAdminTicket(t.id, text);
                             setReplies((p) => ({ ...p, [t.id]: "" }));
                             toast.success("پاسخ ارسال شد.");
                             router.refresh();
                           });
                         }}
-                        className="shrink-0 rounded-xl bg-primary px-4 font-semibold text-primary-foreground"
+                        className="admin-button admin-button--primary shrink-0"
                       >
                         ارسال پاسخ
                       </button>
                     </div>
                   )}
-                </div>
-              ))
-            )}
-          </div>
-        )}
-      </main>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </AdminShell>
+  );
+}
+
+function AdminListFilter({
+  label,
+  value,
+  count,
+  onChange,
+  queue,
+}: {
+  label: string;
+  value: string;
+  count: number;
+  onChange: (value: string) => void;
+  queue?: { label: string; active: boolean; toggle: () => void };
+}) {
+  return (
+    <div className="admin-list-filter">
+      <label className="admin-search">
+        <span className="sr-only">{label}</span>
+        <Search size={17} aria-hidden="true" />
+        <input
+          type="search"
+          placeholder={label}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      {queue && (
+        <button
+          className="admin-button"
+          type="button"
+          aria-pressed={queue.active}
+          onClick={queue.toggle}
+        >
+          {queue.label}
+        </button>
+      )}
+      <span className="admin-result-count" aria-live="polite">
+        {formatPersianInt(count)} مورد
+      </span>
     </div>
   );
 }

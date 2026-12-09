@@ -1,33 +1,49 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
-import sharp from "sharp";
 
-const root = path.resolve(import.meta.dirname, "..");
-const outDir = path.join(root, "public", "icons");
-
-const building = `
-  <path d="M136,32V216H40V85.35a8,8,0,0,1,3.56-6.66l80-53.33A8,8,0,0,1,136,32Z" opacity="0.35"></path>
-  <path d="M240,208H224V96a16,16,0,0,0-16-16H144V32a16,16,0,0,0-24.88-13.32L39.12,72A16,16,0,0,0,32,85.34V208H16a8,8,0,0,0,0,16H240a8,8,0,0,0,0-16ZM208,96V208H144V96ZM48,85.34,128,32V208H48ZM112,112v16a8,8,0,0,1-16,0V112a8,8,0,1,1,16,0Zm-32,0v16a8,8,0,0,1-16,0V112a8,8,0,1,1,16,0Zm0,56v16a8,8,0,0,1-16,0V168a8,8,0,0,1,16,0Zm32,0v16a8,8,0,0,1-16,0V168a8,8,0,0,1,16,0Z"></path>`;
-
-const artwork = `
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256">
-  <rect width="256" height="256" fill="#26745d"/>
-  <g fill="#ffffff" transform="translate(128 128) scale(0.82) translate(-128 -128)">
-    ${building}
-  </g>
-</svg>`;
+const app = path.resolve(import.meta.dirname, "../apps/app");
+const require = createRequire(path.join(app, "package.json"));
+const sharp = require("sharp");
+const outDir = path.join(app, "public", "icons");
+const artwork = await readFile(path.join(app, "src", "app", "icon.svg"));
+const background = "#123b2e";
 
 await mkdir(outDir, { recursive: true });
 
-const sizes = [
-  ["icon-192.png", 192, artwork],
-  ["icon-512.png", 512, artwork],
-  ["apple-touch-icon.png", 180, artwork],
-];
-
-for (const [name, size, svg] of sizes) {
-  await sharp(Buffer.from(svg))
+for (const size of [192, 512]) {
+  await sharp(artwork, { density: 384 })
     .resize(size, size)
     .png()
-    .toFile(path.join(outDir, name));
+    .toFile(path.join(outDir, "icon-" + size + ".png"));
 }
+
+await sharp(artwork, { density: 384 })
+  .resize(288, 288)
+  .flatten({ background })
+  .extend({ top: 112, bottom: 112, left: 112, right: 112, background })
+  .png()
+  .toFile(path.join(outDir, "icon-maskable.png"));
+
+await sharp(artwork, { density: 384 })
+  .resize(164, 164)
+  .flatten({ background })
+  .extend({ top: 8, bottom: 8, left: 8, right: 8, background })
+  .png()
+  .toFile(path.join(outDir, "apple-touch-icon.png"));
+
+// Modern browsers accept PNG data in a standard ICO directory entry.
+const favicon = await sharp(artwork).resize(32, 32).png().toBuffer();
+const directory = Buffer.alloc(22);
+directory.writeUInt16LE(1, 2); // ICO file type
+directory.writeUInt16LE(1, 4); // Image count
+directory[6] = 32;
+directory[7] = 32;
+directory.writeUInt16LE(1, 10); // Color planes
+directory.writeUInt16LE(32, 12); // Bits per pixel
+directory.writeUInt32LE(favicon.length, 14);
+directory.writeUInt32LE(directory.length, 18);
+await writeFile(
+  path.join(app, "src", "app", "favicon.ico"),
+  Buffer.concat([directory, favicon]),
+);

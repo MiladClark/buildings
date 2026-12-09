@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Building2, KeyRound, Smartphone, User } from "lucide-react";
 
@@ -15,6 +15,11 @@ import {
   latinDigits,
   writeLatinDigits,
 } from "@/lib/auth/phone";
+
+function persianMessage(message: unknown, fallback: string) {
+  const text = typeof message === "string" ? message.trim() : "";
+  return /^\p{Script=Arabic}/u.test(text) ? text : fallback;
+}
 
 export function LoginForm({
   connectGoogle = false,
@@ -32,6 +37,17 @@ export function LoginForm({
   const [otpCode, setOtpCode] = useState("");
   const [demoHint, setDemoHint] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(0);
+  const focusCredentials = useRef(false);
+
+  useEffect(() => {
+    if (!focusCredentials.current) return;
+    focusCredentials.current = false;
+    document
+      .querySelector<HTMLInputElement>(
+        "#login-credentials input:not(:disabled)",
+      )
+      ?.focus();
+  }, [authMethod]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -66,15 +82,24 @@ export function LoginForm({
       });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as {
-          message?: string;
+          code?: string;
+          message?: unknown;
         } | null;
-        toast.error(
-          response.status === 403
-            ? "آدرس ورود معتبر نیست؛ صفحه را بازخوانی کنید و دوباره وارد شوید."
-            : response.status === 429
-              ? "کمی صبر کنید و دوباره تلاش کنید."
-              : body?.message || "ورود ناموفق بود. شماره یا رمز را بررسی کنید.",
-        );
+        let message = "ورود انجام نشد. دوباره تلاش کنید.";
+        if (body?.code === "EMAIL_NOT_VERIFIED") {
+          message = "پیش از ورود، ایمیل خود را تأیید کنید.";
+        } else if (
+          response.status === 401 &&
+          body?.code !== "FAILED_TO_CREATE_SESSION"
+        ) {
+          message = "شماره تلفن، ایمیل یا رمز عبور نادرست است.";
+        } else if (response.status === 403) {
+          message =
+            "آدرس ورود معتبر نیست. صفحه را تازه کنید و دوباره وارد شوید.";
+        } else if (response.status === 429) {
+          message = "کمی صبر کنید و دوباره تلاش کنید.";
+        }
+        toast.error(persianMessage(body?.message, message));
         return;
       }
       if (connectGoogle) {
@@ -117,13 +142,13 @@ export function LoginForm({
         message?: string;
       } | null;
       if (!res.ok || !body?.challengeId) {
-        toast.error(body?.message || "ارسال کد ورود انجام نشد.");
+        toast.error(persianMessage(body?.message, "ارسال کد ورود انجام نشد."));
         return;
       }
       setChallengeId(body.challengeId);
       setCooldown(60);
       if (body.demoCode) setDemoHint(body.demoCode);
-      toast.success("کد تایید ۵ رقمی ارسال شد.");
+      toast.success("کد تأیید ۵ رقمی ارسال شد.");
     } catch {
       toast.error("خطا در ارتباط با سامانه پیامک.");
     } finally {
@@ -149,25 +174,31 @@ export function LoginForm({
         message?: string;
       } | null;
       if (!res.ok) {
-        toast.error(body?.message || "کد تایید نادرست است.");
+        toast.error(persianMessage(body?.message, "بررسی کد تأیید انجام نشد."));
         return;
       }
       toast.success("ورود با موفقیت انجام شد.");
       router.push(roleTab === "resident" ? "/resident" : "/");
       router.refresh();
     } catch {
-      toast.error("خطا در بررسی کد تایید.");
+      toast.error("خطا در بررسی کد تأیید.");
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="mx-auto w-full max-w-sm space-y-5 text-right">
+    <div className="mx-auto w-full max-w-sm space-y-4 text-right">
       {!connectGoogle && (
-        <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-muted/60 p-1 text-xs">
+        <div
+          role="group"
+          aria-label="نوع حساب"
+          className="grid grid-cols-2 gap-1.5 rounded-xl bg-muted/60 p-1 text-xs"
+        >
           <button
             type="button"
+            aria-pressed={roleTab === "manager"}
+            disabled={loading}
             onClick={() => setRoleTab("manager")}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-colors ${
               roleTab === "manager"
@@ -175,11 +206,13 @@ export function LoginForm({
                 : "text-muted-foreground"
             }`}
           >
-            <Building2 size={14} />
+            <Building2 size={14} aria-hidden="true" />
             مدیر ساختمان
           </button>
           <button
             type="button"
+            aria-pressed={roleTab === "resident"}
+            disabled={loading}
             onClick={() => setRoleTab("resident")}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-medium transition-colors ${
               roleTab === "resident"
@@ -187,46 +220,15 @@ export function LoginForm({
                 : "text-muted-foreground"
             }`}
           >
-            <User size={14} />
+            <User size={14} aria-hidden="true" />
             ساکن / مالک
-          </button>
-        </div>
-      )}
-
-      {!connectGoogle && (
-        <div className="flex items-center justify-center gap-4 text-xs">
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMethod("password");
-              setChallengeId(null);
-            }}
-            className={`inline-flex items-center gap-1.5 border-b-2 pb-1 transition-colors ${
-              authMethod === "password"
-                ? "border-primary font-semibold text-primary"
-                : "border-transparent text-muted-foreground"
-            }`}
-          >
-            <KeyRound size={13} />
-            ورود با رمز عبور
-          </button>
-          <button
-            type="button"
-            onClick={() => setAuthMethod("otp")}
-            className={`inline-flex items-center gap-1.5 border-b-2 pb-1 transition-colors ${
-              authMethod === "otp"
-                ? "border-primary font-semibold text-primary"
-                : "border-transparent text-muted-foreground"
-            }`}
-          >
-            <Smartphone size={13} />
-            ورود پیامکی (OTP)
           </button>
         </div>
       )}
 
       {authMethod === "password" ? (
         <form
+          id="login-credentials"
           method="post"
           onSubmit={onSubmitPassword}
           className="login-form flex flex-col gap-5 pt-1"
@@ -246,7 +248,8 @@ export function LoginForm({
             placeholder="۰۹۱۲۳۴۵۶۷۸۹"
             onInput={(event) => writeLatinDigits(event.currentTarget)}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              if (event.key !== "Enter" || event.nativeEvent.isComposing)
+                return;
               const password =
                 event.currentTarget.form?.elements.namedItem("password");
               if (password instanceof HTMLInputElement) {
@@ -268,7 +271,7 @@ export function LoginForm({
             enterKeyHint="go"
             onInput={(event) => writeLatinDigits(event.currentTarget)}
           />
-          <Button type="submit" disabled={loading} className="w-full">
+          <Button type="submit" disabled={loading} size="lg" className="w-full">
             {loading
               ? "لطفاً صبر کنید..."
               : roleTab === "manager"
@@ -277,10 +280,15 @@ export function LoginForm({
           </Button>
         </form>
       ) : (
-        <form onSubmit={verifyOtp} className="flex flex-col gap-4 pt-1">
+        <form
+          id="login-credentials"
+          onSubmit={verifyOtp}
+          className="login-form flex flex-col gap-4 pt-1"
+        >
           <FloatingInput
             label="شماره موبایل"
             id="otp-phone"
+            name="phone"
             type="tel"
             dir="ltr"
             required
@@ -294,15 +302,17 @@ export function LoginForm({
               type="button"
               disabled={loading || otpPhone.trim().length < 10}
               onClick={requestOtp}
+              size="lg"
               className="w-full"
             >
-              {loading ? "در حال ارسال کد..." : "ارسال کد تایید کاوه‌نگار"}
+              {loading ? "در حال ارسال کد..." : "ارسال کد ورود"}
             </Button>
           ) : (
             <>
               <FloatingInput
-                label="کد تایید ۵ رقمی"
+                label="کد تأیید ۵ رقمی"
                 id="otp-code"
+                name="code"
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
@@ -318,8 +328,13 @@ export function LoginForm({
                   <strong className="font-mono">{fa(demoHint)}</strong>
                 </p>
               )}
-              <Button type="submit" disabled={loading} className="w-full">
-                {loading ? "در حال بررسی..." : "تایید و ورود"}
+              <Button
+                type="submit"
+                disabled={loading}
+                size="lg"
+                className="w-full"
+              >
+                {loading ? "در حال بررسی..." : "تأیید و ورود"}
               </Button>
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <button
@@ -345,11 +360,34 @@ export function LoginForm({
               </div>
             </>
           )}
-          <p className="text-[11px] leading-5 text-muted-foreground">
-            ورود با کد پیامکی ویژه ساختمان‌هایی است که سرویس پیامک کاوه‌نگار را
-            فعال کرده‌اند؛ ورود با رمز عبور همیشه رایگان است.
+          <p className="text-xs leading-6 text-muted-foreground">
+            ورود با کد پیامکی برای ساختمان‌هایی در دسترس است که سرویس پیامک را
+            فعال کرده‌اند.
           </p>
         </form>
+      )}
+      {!connectGoogle && (
+        <Button
+          type="button"
+          variant="outline"
+          aria-controls="login-credentials"
+          disabled={loading}
+          className="min-h-11 w-full select-none"
+          onClick={() => {
+            focusCredentials.current = true;
+            setAuthMethod(authMethod === "password" ? "otp" : "password");
+          }}
+        >
+          {authMethod === "password" ? (
+            <>
+              <Smartphone aria-hidden="true" /> ورود با کد پیامکی
+            </>
+          ) : (
+            <>
+              <KeyRound aria-hidden="true" /> ورود با رمز عبور
+            </>
+          )}
+        </Button>
       )}
     </div>
   );

@@ -235,7 +235,7 @@ export function AppShell({
       );
     });
   const sidebar = (
-    <div className="flex min-h-full flex-col px-4 py-5">
+    <div dir="rtl" className="flex min-h-full flex-col px-4 py-5">
       <Link
         href={role === "manager" ? "/manager" : "/resident"}
         className="px-2"
@@ -385,18 +385,21 @@ export function AppShell({
       >
         رفتن به محتوای اصلی
       </a>
-      <aside className="fixed inset-y-0 right-0 z-30 hidden w-[240px] overflow-y-auto border-l border-border bg-card lg:block">
+      <aside
+        dir="ltr"
+        className="workspace-scrollbar fixed inset-y-0 right-0 z-30 hidden w-[240px] overflow-y-auto border-l border-border bg-card lg:block"
+      >
         {sidebar}
       </aside>
       <div
         className={cn(
-          "lg:mr-[240px]",
+          "app-shell-content lg:mr-[240px] print:mr-0",
           !onChat && "max-lg:pt-[calc(4rem+env(safe-area-inset-top))]",
         )}
       >
         <header
           className={cn(
-            "flex h-16 items-center justify-between border-b border-border bg-card px-5 lg:px-9",
+            "flex h-16 shrink-0 items-center justify-between border-b border-border bg-card px-5 lg:px-9",
             "max-lg:fixed max-lg:inset-x-0 max-lg:top-0 max-lg:z-30 max-lg:h-[calc(4rem+env(safe-area-inset-top))] max-lg:pt-[env(safe-area-inset-top)]",
             onChat && "max-lg:hidden",
           )}
@@ -420,7 +423,10 @@ export function AppShell({
               </Dialog.Trigger>
               <Dialog.Portal>
                 <Dialog.Overlay className="motion-overlay fixed inset-0 z-40 bg-black/35" />
-                <Dialog.Content className="motion-drawer fixed inset-y-0 right-0 z-50 w-[280px] overflow-y-auto bg-card">
+                <Dialog.Content
+                  dir="ltr"
+                  className="workspace-scrollbar motion-drawer fixed inset-y-0 right-0 z-50 w-[280px] overflow-y-auto bg-card"
+                >
                   <Dialog.Title className="sr-only">منوی ساختمان</Dialog.Title>
                   <Dialog.Description className="sr-only">
                     دسترسی به بخش‌های مدیریت ساختمان
@@ -478,14 +484,22 @@ export function AppShell({
         </header>
         <main
           id="main-content"
+          dir="rtl"
+          tabIndex={-1}
           className={cn(
-            "mx-auto max-w-[1600px] px-4 py-7 sm:px-6 lg:px-9 lg:py-8",
+            "app-shell-main workspace-scrollbar",
             !onChat && "max-lg:scroll-mt-[calc(4rem+env(safe-area-inset-top))]",
-            role === "resident" && !onChat && "pb-24 lg:pb-8",
-            onChat && "max-lg:max-w-none max-lg:p-0",
           )}
         >
-          {children}
+          <div
+            className={cn(
+              "mx-auto max-w-[1600px] px-4 py-7 sm:px-6 lg:px-9 lg:py-8 print:p-0",
+              role === "resident" && !onChat && "pb-24 lg:pb-8",
+              onChat && "max-lg:max-w-none max-lg:p-0",
+            )}
+          >
+            {children}
+          </div>
         </main>
         {role === "resident" && !onChat && (
           <nav

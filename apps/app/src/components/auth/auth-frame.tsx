@@ -1,4 +1,5 @@
-import { Building2, CodeXml, Receipt, ShieldCheck, Users } from "lucide-react";
+import { VahedbanLogo } from "@vahedban/ui";
+import { CodeXml, Receipt, ShieldCheck, Users } from "lucide-react";
 export function AuthFrame({
   children,
   centered = false,
@@ -10,10 +11,10 @@ export function AuthFrame({
     <div className="grid min-h-[100svh] lg:min-h-[100dvh] lg:grid-cols-2">
       <section className="relative hidden flex-col justify-between overflow-hidden border-l border-border bg-secondary/70 px-14 py-12 lg:flex xl:px-20">
         <div className="flex items-center gap-3">
-          <span className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Building2 size={28} strokeWidth={2.5} />
+          <VahedbanLogo size={42} showShadow={false} />
+          <span className="text-2xl font-extrabold">
+            واحدبان<span className="text-primary">.</span>
           </span>
-          <span className="text-2xl font-extrabold">واحدبان.</span>
         </div>
         <div className="my-14">
           <span className="mb-8 inline-block border-r-2 border-primary pr-3 text-xs text-primary">
@@ -70,8 +71,10 @@ export function AuthFrame({
           <div
             className={`mb-10 flex items-center gap-2 text-lg font-bold lg:hidden ${centered ? "justify-center" : ""}`}
           >
-            <Building2 size={24} className="text-primary" />
-            واحدبان.
+            <VahedbanLogo size={32} showShadow={false} />
+            <span>
+              واحدبان<span className="text-primary">.</span>
+            </span>
           </div>
           {children}
           <p className="mt-8 flex items-center justify-center gap-1.5 text-[12px] text-muted-foreground lg:hidden">

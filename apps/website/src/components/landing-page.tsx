@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   Check,
   Layers,
+  LogIn,
   Menu,
   Moon,
   Scale,
@@ -36,7 +37,6 @@ import {
 } from "@vahedban/ui";
 import { submitWebsiteDemoRequest } from "@/lib/actions/public";
 import { BlurText } from "./react-bits/blur-text";
-import { ShinyText } from "./react-bits/shiny-text";
 import { MagneticPill } from "./react-bits/magnetic-pill";
 import { DoubleBezel } from "./react-bits/double-bezel";
 import { SmoothScroll } from "./react-bits/smooth-scroll";
@@ -409,16 +409,10 @@ export function LandingPage({
 
             <a
               href={`${appUrl}/login`}
-              className="hidden h-8.5 items-center rounded-full px-3.5 text-xs font-semibold text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] sm:inline-flex"
-            >
-              ورود
-            </a>
-
-            <a
-              href={`${appUrl}/register?mode=manager`}
               className="inline-flex h-8.5 items-center gap-1.5 rounded-full bg-[var(--primary)] px-4 text-xs font-semibold text-[var(--primary-foreground)] transition-all duration-300 hover:brightness-105"
             >
-              <span>شروع رایگان</span>
+              <LogIn className="size-4 shrink-0 -scale-x-100" aria-hidden="true" />
+              <span>ورود</span>
             </a>
 
             <button
@@ -503,10 +497,9 @@ export function LandingPage({
         {/* SCREEN 1: Editorial Architectural Hero */}
         <section className="mx-auto max-w-6xl px-4 pb-20 pt-14 sm:px-6 lg:pb-28 lg:pt-20">
           <div className="mx-auto max-w-3xl text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--card)] px-4 py-1.5 text-xs font-medium">
-              <span className="size-1.5 rounded-full bg-[var(--primary)]" />
-              <ShinyText text="سامانه مدیریت مالی و شارژ ساختمان" />
-            </div>
+            <p className="text-xs font-medium text-[var(--muted-foreground)]">
+              سامانه مدیریت مالی و شارژ ساختمان
+            </p>
 
             <BlurText
               as="h1"

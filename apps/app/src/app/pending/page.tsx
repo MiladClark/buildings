@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { Building2 } from "lucide-react";
+import { VahedbanLogo } from "@vahedban/ui";
 import { getSession, getMembershipForUser } from "@/lib/session";
 import { SignOutButton } from "@/components/sign-out-button";
 import { eq } from "drizzle-orm";
@@ -18,11 +18,7 @@ export default async function PendingPage() {
   return (
     <main className="flex min-h-[100dvh] items-center justify-center p-6">
       <div className="panel max-w-md p-8 text-center">
-        <Building2
-          size={38}
-          className="mx-auto mb-5 text-primary"
-          strokeWidth={1.75}
-        />
+        <VahedbanLogo size={38} showShadow={false} className="mb-5" />
         <h1>حساب شما آماده است.</h1>
         <p className="my-5 text-sm leading-8 text-muted-foreground">
           اگر مدیر شماره شما را از قبل نساخته باشد، از او بخواهید در «حساب

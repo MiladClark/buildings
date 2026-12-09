@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
-import { asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import type { Metadata } from "next";
+import { asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   building,
   buildingSubscription,
@@ -19,6 +20,7 @@ import { getSuperAdminUser } from "@/lib/admin-auth";
 import { AdminDashboard } from "@/components/admin-dashboard";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "مدیریت کل واحدبان" };
 
 export default async function AdminPage() {
   const admin = await getSuperAdminUser();
@@ -37,6 +39,8 @@ export default async function AdminPage() {
     logs,
     coupons,
     tickets,
+    salesTotals,
+    sentTotals,
   ] = await Promise.all([
     db.select().from(building).orderBy(desc(building.createdAt)),
     db.select().from(buildingSubscription),
@@ -44,7 +48,23 @@ export default async function AdminPage() {
       .select({ id: unit.id, buildingId: unit.buildingId })
       .from(unit)
       .where(isNull(unit.deletedAt)),
-    db.select().from(saasOrder).orderBy(desc(saasOrder.createdAt)).limit(50),
+    db
+      .select()
+      .from(saasOrder)
+      .where(
+        or(
+          eq(saasOrder.status, "awaiting_review"),
+          inArray(
+            saasOrder.id,
+            db
+              .select({ id: saasOrder.id })
+              .from(saasOrder)
+              .orderBy(desc(saasOrder.createdAt))
+              .limit(50),
+          ),
+        ),
+      )
+      .orderBy(desc(saasOrder.createdAt)),
     db.select({ id: user.id, name: user.name }).from(user),
     db
       .select()
@@ -55,7 +75,32 @@ export default async function AdminPage() {
     }),
     db.select().from(smsLog).orderBy(desc(smsLog.createdAt)).limit(40),
     db.select().from(coupon).orderBy(desc(coupon.createdAt)),
-    db.select().from(supportTicket).orderBy(desc(supportTicket.updatedAt)).limit(50),
+    db
+      .select()
+      .from(supportTicket)
+      .where(
+        or(
+          eq(supportTicket.status, "open"),
+          inArray(
+            supportTicket.id,
+            db
+              .select({ id: supportTicket.id })
+              .from(supportTicket)
+              .orderBy(desc(supportTicket.updatedAt))
+              .limit(50),
+          ),
+        ),
+      )
+      .orderBy(desc(supportTicket.updatedAt)),
+    db
+      .select({
+        total: sql<number>`coalesce(sum(${saasOrder.amountRial}), 0)`.mapWith(
+          Number,
+        ),
+      })
+      .from(saasOrder)
+      .where(eq(saasOrder.status, "paid")),
+    db.select({ total: count() }).from(smsLog).where(eq(smsLog.status, "sent")),
   ]);
 
   const messages = tickets.length
@@ -71,21 +116,17 @@ export default async function AdminPage() {
         .orderBy(asc(supportMessage.createdAt))
     : [];
 
-  const paidRevenueRial = orders
-    .filter((o) => o.status === "paid")
-    .reduce((s, o) => s + o.amountRial, 0);
-
   return (
     <AdminDashboard
       adminName={admin.name}
       stats={{
         totalBuildings: buildings.length,
         totalUnits: units.length,
-        paidRevenueRial,
+        paidRevenueRial: salesTotals[0].total,
         pendingReviews: orders.filter((o) => o.status === "awaiting_review")
           .length,
         openTickets: tickets.filter((t) => t.status === "open").length,
-        smsSentCount: logs.length,
+        smsSentCount: sentTotals[0].total,
       }}
       buildings={buildings.map((b) => {
         const sub = subs.find((s) => s.buildingId === b.id);
