@@ -1,4 +1,5 @@
 import { ActionForm } from "@/components/finance/forms";
+import { BuildingResetPanel } from "@/components/finance/building-reset-panel";
 import { OpeningBalancesForm } from "@/components/finance/opening-balances-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,7 +57,9 @@ export default async function SettingsPage() {
   if (!ctx) return null;
   const b = ctx.building;
   const finance = await getFinanceData(b.id);
-  const openingPeriod = finance.periods.find((p) => p.isOpening && !p.deletedAt);
+  const openingPeriod = finance.periods.find(
+    (p) => p.isOpening && !p.deletedAt,
+  );
   const openingUnits = finance.units
     .filter((u) => !u.deletedAt)
     .map((u) => {
@@ -69,7 +72,8 @@ export default async function SettingsPage() {
         : 0;
       const credit = finance.payments
         .filter(
-          (p) => p.payment.unitId === u.id && p.payment.kind === "opening_credit",
+          (p) =>
+            p.payment.unitId === u.id && p.payment.kind === "opening_credit",
         )
         .reduce((s, p) => s + p.payment.amountRial, 0);
       return {
@@ -133,6 +137,15 @@ export default async function SettingsPage() {
       </section>
 
       <ActionForm
+        key={JSON.stringify([
+          b.id,
+          b.address,
+          b.bankAccount,
+          b.bankSheba,
+          b.paymentDueDay,
+          b.fundIncludeEmpty,
+          b.perUnitIncludeEmpty,
+        ])}
         action={save}
         className="grid items-start gap-6 xl:grid-cols-[1.4fr_1fr]"
       >
@@ -261,9 +274,11 @@ export default async function SettingsPage() {
       </ActionForm>
 
       <OpeningBalancesForm
+        key={JSON.stringify([b.id, b.openingBalanceRial, openingUnits])}
         openingBalanceRial={b.openingBalanceRial ?? 0}
         units={openingUnits}
       />
+      <BuildingResetPanel key={b.id} buildingId={b.id} name={b.name} />
     </div>
   );
 }
